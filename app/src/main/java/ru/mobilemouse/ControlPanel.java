@@ -17,8 +17,10 @@ final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
     private final MainActivity activity;
     private final Ui ui;
     private final SharedPreferences preferences;
-    private final LinearLayout top, header, connection, keys;
-    private final TextView name, status, action;
+    private final LinearLayout top, header, connection, keys, tabs, padTab, keyboardTab;
+    private final ImageView brand;
+    private final KeyboardPanel keyboard;
+    private final TextView title, name, status, action;
     private final ImageView badge;
     private final PadView pad;
     private final TouchEngine engine;
@@ -36,8 +38,9 @@ final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
         setMotionEventSplittingEnabled(true);
         top = ui.column();
         header = ui.row();
-        header.addView(ui.icon(R.drawable.ic_mark, BLUE), ui.size(ui.dp(30), ui.dp(30)));
-        TextView title = ui.single(activity.getString(R.string.app_name), 22, PAPER, true);
+        brand = ui.icon(R.drawable.ic_mark, BLUE);
+        header.addView(brand, ui.size(ui.dp(30), ui.dp(30)));
+        title = ui.single(activity.getString(R.string.app_name), 22, PAPER, true);
         title.setPadding(ui.dp(11), 0, 0, 0);
         title.setLetterSpacing(-0.025f);
         header.addView(title, ui.flex());
@@ -64,11 +67,18 @@ final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
         top.addView(connection);
         addView(top, ui.size(FILL, WRAP));
 
+        tabs = ui.row();
+        tabs.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        tabs.setBackground(ui.panel(CARD, 17, LINE));
+        padTab = tab("Тачпад", R.drawable.ic_touchpad, false);
+        keyboardTab = tab("Клавиатура", R.drawable.ic_keyboard, true);
+        addView(tabs);
+
         engine = new TouchEngine(ui.density, this);
         pad = new PadView(ui, engine);
         pad.setOnClickListener(v -> {
             if (link != null) tap(MouseReports.LEFT);
-            else activity.toggleConnection();
+            else activity.ensureConnection();
         });
         addView(pad);
         keys = ui.row();
@@ -81,26 +91,86 @@ final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
         keys.addView(wheel, center);
         keys.addView(right, new LayoutParams(0, FILL, 1));
         addView(keys);
+        keyboard = new KeyboardPanel(activity, ui, preferences);
+        addView(keyboard);
         layoutFor(getResources().getConfiguration());
         refreshSettings();
+        switchTab(false);
+    }
+
+    private LinearLayout tab(String label, int drawable, boolean typing) {
+        LinearLayout tab = ui.row();
+        tab.setGravity(Gravity.CENTER);
+        tab.setFocusable(true);
+        tab.setContentDescription(label);
+        tab.addView(ui.icon(drawable, BLUE), ui.size(ui.dp(21), ui.dp(21)));
+        TextView text = ui.single(label, 15, PAPER, true);
+        text.setPadding(ui.dp(7), 0, 0, 0);
+        text.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        tab.addView(text, ui.size(WRAP, WRAP));
+        tab.setOnClickListener(v -> switchTab(typing));
+        tabs.addView(tab, new LayoutParams(0, FILL, 1));
+        return tab;
+    }
+
+    private void styleTab(LinearLayout tab, boolean selected) {
+        tab.setSelected(selected);
+        tab.setBackground(ui.ripple(selected ? 0xFF274A61 : 0, 13));
+        ((ImageView) tab.getChildAt(0)).setColorFilter(selected ? BLUE : MUTED);
+        ((TextView) tab.getChildAt(1)).setTextColor(selected ? PAPER : MUTED);
+    }
+
+    private void switchTab(boolean typing) {
+        if ((typing ? keyboardTab : padTab).isSelected()) return;
+        cancelInput();
+        styleTab(padTab, !typing);
+        styleTab(keyboardTab, typing);
+        pad.setVisibility(typing ? GONE : VISIBLE);
+        keys.setVisibility(typing ? GONE : VISIBLE);
+        keyboard.setVisibility(typing ? VISIBLE : GONE);
     }
 
     void layoutFor(Configuration config) {
-        boolean wide = config.screenWidthDp >= 660 && config.screenWidthDp > config.screenHeightDp;
-        boolean shortScreen = config.screenHeightDp < 540;
-        int inset = ui.dp(shortScreen ? 10 : 16);
-        int gap = ui.dp(shortScreen ? 8 : 14);
+        boolean wide = config.screenWidthDp >= 560 && config.screenWidthDp > config.screenHeightDp;
+        boolean shortScreen = config.screenHeightDp < 630;
+        int inset = ui.dp(shortScreen ? 10 : 14);
+        int gap = ui.dp(shortScreen ? 7 : 12);
         setPadding(inset, ui.dp(shortScreen ? 4 : 8), inset, inset);
         top.setOrientation(wide ? HORIZONTAL : VERTICAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        header.setLayoutParams(wide ? new LayoutParams(0, FILL, 1) : ui.size(FILL, ui.dp(54)));
-        connection.setLayoutParams(wide ? new LayoutParams(0, WRAP, 1.15f) : ui.size(FILL, WRAP));
+        // On a horizontal phone use the title space for tabs, leaving room for all rows.
+        brand.setVisibility(wide ? GONE : VISIBLE);
+        title.setVisibility(wide ? GONE : VISIBLE);
+        if (tabs.getParent() != (wide ? header : this)) {
+            ((LinearLayout) tabs.getParent()).removeView(tabs);
+            if (wide) header.addView(tabs, 0);
+            else addView(tabs, 1);
+        }
+        LayoutParams tabSize = wide ? new LayoutParams(0, ui.dp(50), 1) : ui.size(FILL, ui.dp(50));
+        if (!wide) tabSize.topMargin = gap;
+        tabs.setLayoutParams(tabSize);
+        boolean narrow = wide && config.screenWidthDp < 755;
+        for (int i = 0; i < tabs.getChildCount(); i++) {
+            LinearLayout tab = (LinearLayout) tabs.getChildAt(i);
+            tab.getChildAt(0).setVisibility(narrow ? GONE : VISIBLE);
+            TextView label = (TextView) tab.getChildAt(1);
+            label.setPadding(narrow ? 0 : ui.dp(7), 0, 0, 0);
+            label.setTextSize(narrow ? 13 : 15);
+        }
+        header.setLayoutParams(wide ? new LayoutParams(0, FILL, 1.1f) : ui.size(FILL, ui.dp(50)));
+        connection.setLayoutParams(wide ? new LayoutParams(0, WRAP, 1) : ui.size(FILL, WRAP));
+        int vertical = ui.dp(shortScreen ? 5 : 10);
+        connection.setPadding(ui.dp(12), vertical, ui.dp(10), vertical);
         if (wide) ((LayoutParams)connection.getLayoutParams()).leftMargin = gap;
         else ((LayoutParams)connection.getLayoutParams()).topMargin = gap;
         action.setMaxWidth(ui.dp(Math.max(100, (wide ? config.screenWidthDp/2 : config.screenWidthDp) * .43f)));
         LayoutParams stretch = new LayoutParams(FILL, 0, 1);
         stretch.setMargins(0, gap, 0, gap);
         pad.setLayoutParams(stretch);
+        LayoutParams lines = new LayoutParams(FILL, 0, 1);
+        lines.setMargins(-ui.dp(2), gap, -ui.dp(2), 0);
+        keyboard.setLayoutParams(lines);
+        keyboard.layoutFor(wide);
         keys.setLayoutParams(ui.size(FILL, ui.dp(shortScreen ? 64 : 94)));
         left.setOrientation(shortScreen ? HORIZONTAL : VERTICAL);
         right.setOrientation(shortScreen ? HORIZONTAL : VERTICAL);
@@ -115,10 +185,13 @@ final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
         engine.setSensitivity(preferences.getInt("speed", 100) / 100f);
     }
 
+    void setCapsLock(boolean enabled) { keyboard.setCapsLock(enabled); }
+
     void display(HidSession active, String title, String subtitle, String button, boolean primary) {
         if (link != active) {
             cancelInput();
             link = active;
+            keyboard.setLink(active);
             pad.setOnline(active != null);
             setKeepScreenOn(active != null);
         }
@@ -135,6 +208,7 @@ final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
 
     void cancelInput() {
         pad.cancel();
+        keyboard.cancel();
         held = 0;
         left.clearPress();
         right.clearPress();
@@ -184,7 +258,7 @@ final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
             }
             setOnClickListener(v -> {
                 if (link != null) tap(mask);
-                else activity.toggleConnection();
+                else activity.ensureConnection();
             });
         }
 

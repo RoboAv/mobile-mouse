@@ -18,7 +18,7 @@ public final class MouseReportsTest {
 
     private static void descriptor() {
         byte[] data = MouseReports.descriptor();
-        int width = 0, count = 0, bits = 0;
+        int width = 0, count = 0, bits = 0, id = 0;
         // Inspect short items to ensure payload length agrees with the advertised fields.
         for (int i = 0; i < data.length;) {
             int tag = data[i++] & 255;
@@ -27,8 +27,9 @@ public final class MouseReportsTest {
             int value = size == 0 ? 0 : data[i++] & 255;
             if (tag == 0x75) width = value;
             if (tag == 0x95) count = value;
-            check(tag != 0x85, "unexpected report ID");
+            if (tag == 0x85) id = value;
             if (tag == 0x81) {
+                check(id == 2 && id == MouseReports.ID, "mouse report ID");
                 if (bits == 0) check(width == 1 && count == 3 && value == 2, "buttons");
                 if (bits == 3) check(width * count == 5 && value == 1, "padding");
                 if (bits == 8) check(width == 8 && count == 3 && value == 6, "axes");
@@ -84,10 +85,9 @@ public final class MouseReportsTest {
     private static void protocol() {
         List<byte[]> sent = new ArrayList<>();
         MouseReports m = new MouseReports(sent::add);
-        check(m.reportId() == 0, "default ID");
+        check(MouseReports.ID == 2, "mouse ID for both protocols");
         m.press(0xFF);
         m.setBootProtocol(true);
-        check(m.reportId() == 2, "boot mouse ID");
         expect(m.snapshot(), 7, 0, 0);
         m.scroll(10);
         m.move(10, -20);
@@ -96,7 +96,7 @@ public final class MouseReportsTest {
         expect(m.snapshot(), 7, 0, 0, 0);
         m.setBootProtocol(true);
         m.reset();
-        check(sent.size() == 2 && m.reportId() == 0, "silent reset");
+        check(sent.size() == 2, "silent reset");
         expect(m.snapshot(), 0, 0, 0, 0);
     }
 

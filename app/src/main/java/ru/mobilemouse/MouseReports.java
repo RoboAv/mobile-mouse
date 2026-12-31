@@ -2,21 +2,18 @@ package ru.mobilemouse;
 
 /** State and wire format for one Bluetooth HID mouse connection. */
 public final class MouseReports {
-    public interface Sender {
-        boolean send(byte[] data);
-    }
-
+    public static final byte ID = 2;
     public static final int LEFT = 1;
     public static final int RIGHT = 2;
     public static final int MIDDLE = 4;
     private static final int BUTTONS = LEFT | RIGHT | MIDDLE;
     private static final int LIMIT = 127;
 
-    private final Sender sender;
+    private final ComboDescriptor.Sender sender;
     private int held;
     private boolean boot;
 
-    public MouseReports(Sender sender) {
+    public MouseReports(ComboDescriptor.Sender sender) {
         this.sender = sender;
     }
 
@@ -25,6 +22,7 @@ public final class MouseReports {
             0x05, 0x01,             // Generic Desktop
             0x09, 0x02,             // Mouse
             (byte) 0xA1, 0x01,      // Application collection
+            (byte) 0x85, ID,        // Report ID shared by boot and report modes
             0x09, 0x01,             // Pointer
             (byte) 0xA1, 0x00,      // Physical collection
             0x05, 0x09,             // Buttons
@@ -50,11 +48,6 @@ public final class MouseReports {
 
     public void setBootProtocol(boolean boot) {
         this.boot = boot;
-    }
-
-    /** Android passes this ID separately. Bluetooth HID boot mice always use ID 2. */
-    public byte reportId() {
-        return (byte) (boot ? 2 : 0);
     }
 
     public byte[] snapshot() {

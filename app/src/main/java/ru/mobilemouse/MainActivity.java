@@ -156,6 +156,11 @@ public final class MainActivity extends Activity implements HidSession.Listener 
             stopMouse();
             return;
         }
+        ensureConnection();
+    }
+
+    void ensureConnection() {
+        if (requested) return;
         requested = true;
         prepare();
     }
@@ -316,7 +321,7 @@ public final class MainActivity extends Activity implements HidSession.Listener 
             if (remaining > 0) {
                 String phone = adapter.getName();
                 picker.heading(phone == null ? "Телефон виден по Bluetooth" : "Ищите «" + phone + "»");
-                picker.note("На ПК откройте настройки Bluetooth, добавьте телефон и подтвердите код на обоих устройствах. Если мышь не подключится сама, выберите ПК ниже.");
+                picker.note("На ПК откройте настройки Bluetooth, добавьте телефон и подтвердите код на обоих устройствах. Если подключение не произойдёт автоматически, выберите ПК ниже.");
                 main.postDelayed(visibilityExpired, remaining);
             }
             List<BluetoothDevice> list = new ArrayList<>(adapter.getBondedDevices());
@@ -395,6 +400,10 @@ public final class MainActivity extends Activity implements HidSession.Listener 
         dismissPicker();
         prefs.edit().putString("last", device.getAddress()).apply();
         panel.display(session, deviceName(device), "Подключено", "Отключить", false);
+    }
+
+    @Override public void onCapsLockChanged(boolean enabled) {
+        panel.setCapsLock(enabled);
     }
 
     @Override public void onFailure(String message) {

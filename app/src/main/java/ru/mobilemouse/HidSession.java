@@ -15,28 +15,30 @@ import android.os.SystemClock;
 import java.util.Collections;
 import java.util.Set;
 
-/** Owns one registration. The worker serializes Bluetooth IPC, protocol changes and mouse events. */
+/** Owns one registration. The worker serializes Bluetooth IPC, protocol changes and input. */
 @SuppressLint("MissingPermission") // The activity requests permissions before opening the profile.
 final class HidSession {
     interface Listener {
         void onReady();
         void onConnecting(BluetoothDevice host);
         void onConnected(BluetoothDevice host);
+        void onCapsLockChanged(boolean enabled);
         void onFailure(String message);
     }
 
     private static final int HID = BluetoothProfile.HID_DEVICE;
     private static final String PROFILE_ERROR =
-            "Профиль Bluetooth HID недоступен. Закройте другие приложения-мыши и проверьте поддержку HID Device на телефоне.";
+            "Профиль Bluetooth HID недоступен. Закройте другие приложения Bluetooth-мыши или клавиатуры и проверьте поддержку HID Device на телефоне.";
     private static final String LINK_ERROR =
-            "Не удалось подключиться. Проверьте Bluetooth на компьютере. Если ошибка повторится, создайте пару заново.";
+            "Не удалось подключиться. Проверьте Bluetooth на компьютере. Если телефон уже был сопряжён, удалите пару на обоих устройствах и добавьте телефон с ПК через «Новый компьютер» в приложении.";
     private final Context context;
     private final BluetoothAdapter adapter;
     private final Listener listener;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final HandlerThread thread = new HandlerThread("Mouse HID");
     private final Handler worker;
-    private final MouseReports reports = new MouseReports(this::send);
+    private final MouseReports mouse = new MouseReports(data -> send(MouseReports.ID, data));
+    private final KeyboardReports keyboard = new KeyboardReports(data -> send(KeyboardReports.ID, data));
     private final Runnable profileTimeout = () -> fail(PROFILE_ERROR);
     private final Runnable linkTimeout = () -> fail(LINK_ERROR);
     private volatile boolean closed;
@@ -96,8 +98,8 @@ final class HidSession {
                 hid = (BluetoothHidDevice) proxy;
                 run(() -> {
                     BluetoothHidDeviceAppSdpSettings record = new BluetoothHidDeviceAppSdpSettings(
-                            "Mobile Mouse", "Bluetooth touchpad", "Mobile Mouse",
-                            BluetoothHidDevice.SUBCLASS1_MOUSE, MouseReports.descriptor());
+                            "Mobile Mouse", "Bluetooth touchpad and keyboard", "Mobile Mouse",
+                            BluetoothHidDevice.SUBCLASS1_COMBO, ComboDescriptor.descriptor());
                     registering = hid.registerApp(record, null, null, HidSession.this::run, callback);
                     if (!registering) fail(PROFILE_ERROR);
                 });
@@ -148,7 +150,7 @@ final class HidSession {
         @Override public void onAppStatusChanged(BluetoothDevice pluggedDevice, boolean registered) {
             worker.removeCallbacks(profileTimeout);
             if (!registered) {
-                fail(ready ? "Android остановил режим мыши. Откройте приложение и подключитесь снова." : PROFILE_ERROR);
+                fail(ready ? "Android отключил мышь и клавиатуру. Откройте приложение и подключитесь снова." : PROFILE_ERROR);
                 return;
             }
             if (!ready) {
@@ -174,52 +176,91 @@ final class HidSession {
         }
 
         @Override public void onVirtualCableUnplug(BluetoothDevice device) {
-            if (device != null && device.equals(peer)) fail("Компьютер отключил мышь. Проверьте сопряжение устройств.");
+            if (device != null && device.equals(peer)) fail("Компьютер отключил мышь и клавиатуру. Проверьте сопряжение устройств.");
         }
 
         @Override public void onSetProtocol(BluetoothDevice device, byte protocol) {
             if (device != null && device.equals(peer))
-                reports.setBootProtocol(protocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE);
+                mouse.setBootProtocol(protocol == BluetoothHidDevice.PROTOCOL_BOOT_MODE);
         }
 
         @Override public void onGetReport(BluetoothDevice device, byte type, byte id, int bufferSize) {
             if (device == null || !device.equals(peer)) return;
-            if (type != BluetoothHidDevice.REPORT_TYPE_INPUT) {
-                hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ);
-            } else if (id != 0 && id != reports.reportId()) {
+            byte[] data;
+            if (type == BluetoothHidDevice.REPORT_TYPE_INPUT && id == MouseReports.ID) {
+                data = mouse.snapshot();
+            } else if (type == BluetoothHidDevice.REPORT_TYPE_INPUT && id == KeyboardReports.ID) {
+                data = keyboard.snapshot();
+            } else if (type == BluetoothHidDevice.REPORT_TYPE_OUTPUT && id == KeyboardReports.ID) {
+                data = keyboard.ledReport();
+            } else if (type == BluetoothHidDevice.REPORT_TYPE_INPUT || type == BluetoothHidDevice.REPORT_TYPE_OUTPUT) {
                 hid.reportError(device, BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID);
+                return;
             } else {
-                // Android may supply ID 0 for a descriptor without IDs, even in boot mode.
-                hid.replyReport(device, type, reports.reportId(), reports.snapshot());
+                hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ);
+                return;
             }
+            hid.replyReport(device, type, id, ComboDescriptor.fitReply(data, bufferSize));
         }
 
         @Override public void onSetReport(BluetoothDevice device, byte type, byte id, byte[] data) {
-            if (device != null && device.equals(peer))
-                hid.reportError(device, BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ);
+            if (device == null || !device.equals(peer)) return;
+            byte status;
+            if (type != BluetoothHidDevice.REPORT_TYPE_OUTPUT) {
+                status = BluetoothHidDevice.ERROR_RSP_UNSUPPORTED_REQ;
+            } else if (id != KeyboardReports.ID) {
+                status = BluetoothHidDevice.ERROR_RSP_INVALID_RPT_ID;
+            } else {
+                status = updateLeds(data) ? BluetoothHidDevice.ERROR_RSP_SUCCESS
+                        : BluetoothHidDevice.ERROR_RSP_INVALID_PARAM;
+            }
+            // SET_REPORT requires a handshake, including success. Interrupt data needs no reply.
+            hid.reportError(device, status);
+        }
+
+        @Override public void onInterruptData(BluetoothDevice device, byte id, byte[] data) {
+            if (device != null && device.equals(peer) && id == KeyboardReports.ID) updateLeds(data);
         }
     };
 
-    private boolean send(byte[] data) {
+    private boolean updateLeds(byte[] data) {
+        if (!keyboard.setLeds(data)) return false;
+        boolean caps = (data[0] & 2) != 0;
+        notifyUi(() -> listener.onCapsLockChanged(caps));
+        return true;
+    }
+
+    private boolean send(byte id, byte[] data) {
         if (!connected) return false;
-        if (hid.sendReport(peer, reports.reportId(), data)) return true;
-        fail("Компьютер перестал принимать команды мыши. Подключитесь снова.");
+        if (hid.sendReport(peer, id, data)) return true;
+        fail("Компьютер перестал принимать команды. Подключитесь снова.");
         return false;
     }
 
-    void move(int x, int y) { run(() -> reports.move(x, y)); }
-    void scroll(int wheel) { run(() -> reports.scroll(wheel)); }
-    void press(int mask) { run(() -> reports.press(mask)); }
-    void release(int mask) { run(() -> reports.release(mask)); }
-    void click(int mask) { run(() -> reports.click(mask)); }
-    void releaseAll() { run(reports::releaseAll); }
+    void move(int x, int y) { run(() -> mouse.move(x, y)); }
+    void scroll(int wheel) { run(() -> mouse.scroll(wheel)); }
+    void press(int mask) { run(() -> mouse.press(mask)); }
+    void release(int mask) { run(() -> mouse.release(mask)); }
+    void click(int mask) { run(() -> mouse.click(mask)); }
+    void keyDown(int usage, int modifiers) { run(() -> keyboard.down(usage, modifiers)); }
+    void keyUp(int usage) { run(() -> keyboard.up(usage)); }
+    void keyClick(int usage, int modifiers) { run(() -> keyboard.click(usage, modifiers)); }
+    void releaseAll() { run(this::releaseInputs); }
+
+    private void releaseInputs() {
+        try {
+            keyboard.releaseAll();
+        } finally {
+            mouse.releaseAll();
+        }
+    }
 
     void close(Runnable finished) {
         if (closed) return;
         closed = true;
         worker.post(() -> {
             if (hid != null) {
-                try { reports.releaseAll(); } catch (RuntimeException ignored) {}
+                try { releaseInputs(); } catch (RuntimeException ignored) {}
                 if (peer != null) {
                     try { hid.disconnect(peer); } catch (RuntimeException ignored) {}
                 }
