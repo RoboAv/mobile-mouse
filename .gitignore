@@ -1,0 +1,12 @@
+/build/
+/dist/
+/app/build/
+/.gradle/
+/.idea/
+/.signing/
+*.iml
+*.keystore
+*.jks
+*.p12
+*.dpapi
+local.properties
