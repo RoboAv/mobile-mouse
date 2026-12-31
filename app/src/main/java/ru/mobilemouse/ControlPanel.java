@@ -14,6 +14,7 @@ import android.widget.TextView;
 import static ru.mobilemouse.Ui.*;
 
 final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
+    static final String BUTTONS_ABOVE = "buttonsAbove";
     private final MainActivity activity;
     private final Ui ui;
     private final SharedPreferences preferences;
@@ -165,18 +166,26 @@ final class ControlPanel extends LinearLayout implements TouchEngine.Listener {
         else ((LayoutParams)connection.getLayoutParams()).topMargin = gap;
         action.setMaxWidth(ui.dp(Math.max(100, (wide ? config.screenWidthDp/2 : config.screenWidthDp) * .43f)));
         LayoutParams stretch = new LayoutParams(FILL, 0, 1);
-        stretch.setMargins(0, gap, 0, gap);
+        stretch.topMargin = gap;
         pad.setLayoutParams(stretch);
         LayoutParams lines = new LayoutParams(FILL, 0, 1);
         lines.setMargins(-ui.dp(2), gap, -ui.dp(2), 0);
         keyboard.setLayoutParams(lines);
         keyboard.layoutFor(wide);
-        keys.setLayoutParams(ui.size(FILL, ui.dp(shortScreen ? 64 : 94)));
+        LayoutParams keyRow = ui.size(FILL, ui.dp(shortScreen ? 64 : 94));
+        keyRow.topMargin = gap;
+        keys.setLayoutParams(keyRow);
         left.setOrientation(shortScreen ? HORIZONTAL : VERTICAL);
         right.setOrientation(shortScreen ? HORIZONTAL : VERTICAL);
     }
 
     void refreshSettings() {
+        boolean above = preferences.getBoolean(BUTTONS_ABOVE, false);
+        if (above != (indexOfChild(keys) < indexOfChild(pad))) {
+            cancelInput();
+            removeView(keys);
+            addView(keys, indexOfChild(pad) + (above ? 0 : 1));
+        }
         tapEnabled = preferences.getBoolean("tap", true);
         natural = preferences.getBoolean("natural", true);
         feedback = preferences.getBoolean("feedback", true);

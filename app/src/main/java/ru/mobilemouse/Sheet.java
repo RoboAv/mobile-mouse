@@ -2,13 +2,17 @@ package ru.mobilemouse;
 
 import android.app.Dialog;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -96,6 +100,22 @@ final class Sheet extends Dialog {
     }
 
     void showSettings(SharedPreferences prefs, Runnable update) {
+        heading("Кнопки мыши");
+        RadioGroup positions = new RadioGroup(getContext());
+        positions.setOrientation(LinearLayout.HORIZONTAL);
+        RadioButton above = positionOption("Над тачпадом", R.drawable.ic_buttons_above);
+        RadioButton below = positionOption("Под тачпадом", R.drawable.ic_buttons_below);
+        RadioGroup.LayoutParams first = new RadioGroup.LayoutParams(0, FILL, 1);
+        first.setMarginEnd(ui.dp(10));
+        positions.addView(above, first);
+        positions.addView(below, new RadioGroup.LayoutParams(0, FILL, 1));
+        positions.check(prefs.getBoolean(ControlPanel.BUTTONS_ABOVE, false) ? above.getId() : below.getId());
+        positions.setOnCheckedChangeListener((group, id) -> {
+            prefs.edit().putBoolean(ControlPanel.BUTTONS_ABOVE, id == above.getId()).apply();
+            update.run();
+        });
+        add(positions, 10);
+
         int speed = prefs.getInt("speed", 100);
         TextView value = ui.text("Скорость курсора    " + speed + " %", 16, PAPER, true);
         add(value, 16);
@@ -123,6 +143,27 @@ final class Sheet extends Dialog {
         toggle("Вибрация при нажатии", "feedback", prefs, update);
         button("Готово", true, this::dismiss);
         show();
+    }
+
+    private RadioButton positionOption(String label, int icon) {
+        RadioButton option = new RadioButton(getContext());
+        option.setId(View.generateViewId());
+        option.setButtonDrawable(null);
+        option.setText(label);
+        option.setTextSize(14);
+        option.setGravity(Gravity.CENTER);
+        option.setCompoundDrawablesWithIntrinsicBounds(0, icon, 0, 0);
+        option.setCompoundDrawablePadding(ui.dp(5));
+        int[] checked = {android.R.attr.state_checked};
+        ColorStateList colors = new ColorStateList(new int[][]{checked, {}}, new int[]{BLUE, MUTED});
+        option.setTextColor(colors);
+        option.setCompoundDrawableTintList(colors);
+        StateListDrawable background = new StateListDrawable();
+        background.addState(checked, ui.panel(0xFF274A61, 14, BLUE));
+        background.addState(new int[]{}, ui.ripple(KEY, 14));
+        option.setBackground(background);
+        option.setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(10));
+        return option;
     }
 
     private void toggle(String label, String key, SharedPreferences prefs, Runnable update) {
